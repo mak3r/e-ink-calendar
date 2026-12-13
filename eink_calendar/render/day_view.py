@@ -105,6 +105,7 @@ _MOON_LIT_FRACTION = {
 _MOON_WAXING = frozenset(
     {"Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon"}
 )
+_MOON_LIT_COLOR = "yellow"  # same as the dawn/dusk sun
 
 
 @dataclass(frozen=True)
@@ -756,31 +757,37 @@ def _draw_sun_icon(draw: ImageDraw.ImageDraw, x: float, y: float, size: float, *
 def _draw_moon_icon(
     image: Image.Image, draw: ImageDraw.ImageDraw, x: int, y: int, phase_name: str
 ) -> None:
-    """A moon disk shaded for ``phase_name`` — the classic two-ellipse-overlap
-    trick: paint the "night" half black, then punch a terminator ellipse
-    (black for crescents, white for gibbous) into it, both hard-edged so the
-    result stays black/white only, no gray."""
+    """A moon disk shaded for ``phase_name`` -- the classic two-ellipse-overlap
+    trick: paint the dark half black, then punch a terminator ellipse (black
+    for crescents, lit for gibbous) into it, all hard-edged so the result
+    stays palette-pure with no gray.
+
+    The lit part is yellow, matching the dawn/dusk sun, so a full moon reads
+    as a moon rather than an empty outlined circle. Waxing phases are lit on
+    the right and waning on the left, as seen from the northern hemisphere.
+    """
     size = _ICON_SIZE
     box = (x, y, x + size, y + size)
     k = _MOON_LIT_FRACTION.get(phase_name, 0.5)
+    lit = color(_MOON_LIT_COLOR)
 
     if k <= 0.0:
         draw.ellipse(box, outline=color("black"), fill=color("black"), width=2)
         return
     if k >= 1.0:
-        draw.ellipse(box, outline=color("black"), fill=color("white"), width=2)
+        draw.ellipse(box, outline=color("black"), fill=lit, width=2)
         return
 
-    patch = Image.new("RGB", (size, size), color("white"))
+    patch = Image.new("RGB", (size, size), lit)
     pdraw = ImageDraw.Draw(patch)
     r = size / 2
     lit_right = phase_name in _MOON_WAXING
-    night_box = (r, 0, size, size) if lit_right else (0, 0, r, size)
-    pdraw.rectangle(night_box, fill=color("black"))
+    dark_box = (0, 0, r, size) if lit_right else (r, 0, size, size)
+    pdraw.rectangle(dark_box, fill=color("black"))
 
     term_half_w = abs(k - 0.5) * size
     term_box = (r - term_half_w, 0, r + term_half_w, size)
-    pdraw.ellipse(term_box, fill=color("black") if k < 0.5 else color("white"))
+    pdraw.ellipse(term_box, fill=color("black") if k < 0.5 else lit)
 
     mask = Image.new("1", (size, size), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, size, size), fill=1)

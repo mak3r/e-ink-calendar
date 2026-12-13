@@ -6,8 +6,8 @@ Two different data sources for two different kinds of data — see
 - :func:`fetch_weather` — one HTTPS GET to Open-Meteo
   (https://open-meteo.com/en/pricing: no API key, no account, free tier).
   stdlib ``urllib.request`` only — no new HTTP client dependency.
-- :func:`compute_solar_lunar` — sunrise/sunset/moon phase via ``astral``,
-  computed locally from ``(date, lat, lon)``. No network call, cannot go
+- :func:`compute_solar_lunar` — sunrise/sunset via ``astral`` and the moon
+  phase via ``moon_phase.py``, computed locally from ``(date, lat, lon)``. No network call, cannot go
   stale, never cached (see ``weather_source/cache.py``).
 """
 
@@ -18,10 +18,11 @@ import urllib.request
 from datetime import date, datetime
 from urllib.parse import urlencode
 
-from astral import LocationInfo, moon
+from astral import LocationInfo
 from astral.sun import sun
 
 from eink_calendar.weather_source.models import ForecastPoint, WeatherReading
+from eink_calendar.weather_source.moon_phase import moon_phase_name
 
 __all__ = ["compute_solar_lunar", "fetch_weather"]
 
@@ -48,20 +49,6 @@ _SNOW = frozenset(range(71, 78)) | {85, 86}
 
 # Same-day forecast strip: local hour -> the point's label (#167's mockup).
 _FORECAST_HOURS = (("Afternoon", 15), ("Tonight", 21))
-
-# astral's moon.phase() returns days-since-new-moon on a 0-27.99 scale (a
-# ~29.53-day lunar month); thresholds are the conventional 8-phase breakpoints.
-_MOON_PHASE_THRESHOLDS = (
-    (1, "New Moon"),
-    (7, "Waxing Crescent"),
-    (8, "First Quarter"),
-    (14, "Waxing Gibbous"),
-    (15, "Full Moon"),
-    (21, "Waning Gibbous"),
-    (22, "Last Quarter"),
-    (28, "Waning Crescent"),
-)
-
 
 def fetch_weather(lat: float, lon: float) -> WeatherReading:
     """One Open-Meteo forecast GET for ``(lat, lon)``.
@@ -174,12 +161,6 @@ def compute_solar_lunar(
     """
     location = LocationInfo(latitude=lat, longitude=lon, timezone=tz_name)
     solar = sun(location.observer, date=when, tzinfo=location.timezone)
-    phase_name = _moon_phase_name(moon.phase(when))
+    phase_name = moon_phase_name(when, tz_name)
     return solar["sunrise"], solar["sunset"], phase_name
 
-
-def _moon_phase_name(phase: float) -> str:
-    for threshold, name in _MOON_PHASE_THRESHOLDS:
-        if phase < threshold:
-            return name
-    return "New Moon"  # phase wraps at 28

@@ -36,7 +36,10 @@ def test_compute_solar_lunar_matches_known_values_for_a_fixed_date_and_location(
 
     assert sunrise == datetime(2026, 9, 11, 6, 33, 6, 62604, tzinfo=ZoneInfo(_NYC_TZ))
     assert sunset == datetime(2026, 9, 11, 19, 11, 24, 293604, tzinfo=ZoneInfo(_NYC_TZ))
-    assert moon_phase == "New Moon"
+    # The new moon was 2026-09-11 03:27 UTC, i.e. 23:27 on Sep 10 in New
+    # York, so Sep 11 local is the first day of the waxing crescent. (The old
+    # astral-based bucketing said "New Moon" here.)
+    assert moon_phase == "Waxing Crescent"
 
 
 def test_compute_solar_lunar_returns_local_time_not_utc():
