@@ -105,7 +105,23 @@ _MOON_LIT_FRACTION = {
 _MOON_WAXING = frozenset(
     {"Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon"}
 )
-_MOON_LIT_COLOR = "yellow"  # same as the dawn/dusk sun
+# The panel has no gray, so the moon's grays are ordered dithers of black on
+# white: still hard-edged, palette-pure pixels. Each pattern is the set of
+# (x % 2, y % 2) cells that are inked.
+_MOON_SHADOW_DITHER = frozenset({(0, 0), (1, 1)})  # 50%: the unlit side
+_MOON_CRATER_DITHER = frozenset({(0, 0)})  # 25%: maria on the lit side
+# Maria as (cx, cy, rx, ry) fractions of the icon size -- loosely the
+# near side's dark patches, kept clear of the icon's left and right
+# edges at its midline (where tests sample the lit and unlit sides).
+_MOON_MARIA = (
+    (0.34, 0.32, 0.15, 0.12),  # upper-left lobe
+    (0.54, 0.28, 0.10, 0.09),
+    (0.64, 0.42, 0.08, 0.10),  # right lobe
+    (0.47, 0.44, 0.07, 0.07),  # center
+    (0.28, 0.52, 0.06, 0.11),  # western edge
+    (0.40, 0.70, 0.10, 0.07),  # southern patch
+    (0.70, 0.66, 0.05, 0.05),  # small crater
+)
 
 
 @dataclass(frozen=True)
@@ -757,41 +773,59 @@ def _draw_sun_icon(draw: ImageDraw.ImageDraw, x: float, y: float, size: float, *
 def _draw_moon_icon(
     image: Image.Image, draw: ImageDraw.ImageDraw, x: int, y: int, phase_name: str
 ) -> None:
-    """A moon disk shaded for ``phase_name`` -- the classic two-ellipse-overlap
-    trick: paint the dark half black, then punch a terminator ellipse (black
-    for crescents, lit for gibbous) into it, all hard-edged so the result
-    stays palette-pure with no gray.
+    """A white-and-gray moon disk shaded for ``phase_name``.
 
-    The lit part is yellow, matching the dawn/dusk sun, so a full moon reads
-    as a moon rather than an empty outlined circle. Waxing phases are lit on
-    the right and waning on the left, as seen from the northern hemisphere.
+    The lit part is white with a few light-gray maria, so even a full moon
+    reads as a moon rather than an empty circle; the unlit part is a darker
+    gray. Both grays are black/white dithers (see ``_MOON_SHADOW_DITHER``),
+    so every pixel stays a palette color. The unlit shape uses the classic
+    two-ellipse trick: shade one half, then add (crescent) or remove
+    (gibbous) a terminator ellipse. Waxing phases are lit on the right and
+    waning on the left, as seen from the northern hemisphere.
     """
     size = _ICON_SIZE
     box = (x, y, x + size, y + size)
     k = _MOON_LIT_FRACTION.get(phase_name, 0.5)
-    lit = color(_MOON_LIT_COLOR)
 
+    shadow = Image.new("1", (size, size), 0)
+    sdraw = ImageDraw.Draw(shadow)
     if k <= 0.0:
-        draw.ellipse(box, outline=color("black"), fill=color("black"), width=2)
-        return
-    if k >= 1.0:
-        draw.ellipse(box, outline=color("black"), fill=lit, width=2)
-        return
+        sdraw.rectangle((0, 0, size, size), fill=1)
+    elif k < 1.0:
+        r = size / 2
+        lit_right = phase_name in _MOON_WAXING
+        sdraw.rectangle((0, 0, r, size) if lit_right else (r, 0, size, size), fill=1)
+        term_half_w = abs(k - 0.5) * size
+        sdraw.ellipse(
+            (r - term_half_w, 0, r + term_half_w, size), fill=1 if k < 0.5 else 0
+        )
 
-    patch = Image.new("RGB", (size, size), lit)
-    pdraw = ImageDraw.Draw(patch)
-    r = size / 2
-    lit_right = phase_name in _MOON_WAXING
-    dark_box = (0, 0, r, size) if lit_right else (r, 0, size, size)
-    pdraw.rectangle(dark_box, fill=color("black"))
+    maria = Image.new("1", (size, size), 0)
+    mdraw = ImageDraw.Draw(maria)
+    for cx, cy, rx, ry in _MOON_MARIA:
+        mdraw.ellipse(
+            ((cx - rx) * size, (cy - ry) * size, (cx + rx) * size, (cy + ry) * size), fill=1
+        )
 
-    term_half_w = abs(k - 0.5) * size
-    term_box = (r - term_half_w, 0, r + term_half_w, size)
-    pdraw.ellipse(term_box, fill=color("black") if k < 0.5 else lit)
+    disk = Image.new("1", (size, size), 0)
+    ImageDraw.Draw(disk).ellipse((0, 0, size, size), fill=1)
 
-    mask = Image.new("1", (size, size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, size, size), fill=1)
-    image.paste(patch, (x, y), mask)
+    inked = []
+    for py in range(size):
+        for px in range(size):
+            if shadow.getpixel((px, py)):
+                pattern = _MOON_SHADOW_DITHER
+            elif maria.getpixel((px, py)):
+                pattern = _MOON_CRATER_DITHER
+            else:
+                continue
+            # Anchor the dither to panel coordinates so it tiles cleanly.
+            if ((x + px) % 2, (y + py) % 2) in pattern:
+                inked.append((px, py))
+    patch = Image.new("RGB", (size, size), color("white"))
+    ImageDraw.Draw(patch).point(inked, fill=color("black"))
+
+    image.paste(patch, (x, y), disk)
     draw.ellipse(box, outline=color("black"), width=2)
 
 
