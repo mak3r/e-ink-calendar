@@ -13,6 +13,24 @@ name: Dependency Audit
 #                  `--require-hashes`. Until requirements.lock lands it only
 #                  emits a warning annotation (non-blocking) so unrelated PRs
 #                  are not held up while gitops-manager produces the lock.
+#
+# Two alerting jobs (issue #232: the audit failed weekly for ~10 weeks and was
+# then auto-disabled by GitHub without anyone noticing):
+#   alert-on-failure   — when pip-audit or pin-policy fails on a schedule,
+#                        workflow_dispatch or push run, opens a persona/security
+#                        + type/security issue (or comments on the open one
+#                        with the same title, so repeated weekly failures do not
+#                        create duplicates). Never runs on pull_request, where
+#                        the red check on the PR is the signal.
+#   inactivity-warning — GitHub disables scheduled workflows in a public repo
+#                        after 60 days with no repository activity, and a
+#                        disabled workflow cannot report that it is disabled.
+#                        So each scheduled run checks the age of the newest
+#                        commit on main/develop and, from day 45 on, opens (or
+#                        comments on) an issue asking for any push or a manual
+#                        `gh workflow enable dependency-audit.yml`. With a weekly
+#                        cron that gives two warnings before the cut-off.
+# Both use only GITHUB_TOKEN with issues: write, scoped to their own job.
 
 on:
   pull_request:
@@ -30,6 +48,10 @@ on:
     # Mondays 07:00 UTC — deliberate weekly review cadence for advisories.
     - cron: '0 7 * * 1'
   workflow_dispatch:
+
+# Least privilege by default; the alert jobs widen this for themselves only.
+permissions:
+  contents: read
 
 jobs:
   pip-audit:
@@ -95,3 +117,116 @@ jobs:
           fi
 
           exit $fail
+
+  alert-on-failure:
+    needs: [pip-audit, pin-policy]
+    # failure() is true when any job in `needs` failed. Not on pull_request:
+    # there the failing check on the PR itself is the alert.
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Open or update the Dependency Audit failure issue
+        run: |
+          set -euo pipefail
+          title='Dependency Audit is failing'
+          body_file="$(mktemp)"
+          cat > "$body_file" <<EOF
+          <!-- dependency-audit-alert -->
+          The **Dependency Audit** workflow failed.
+
+          - Run: ${RUN_URL}
+          - Trigger: ${EVENT_NAME} on ${REF_NAME} (${SHA})
+          - Detected: $(date -u +%Y-%m-%dT%H:%MZ)
+
+          See the failed job's log for the advisories (pip-audit) or the
+          lock-policy violation (pin-policy). Fix by regenerating
+          requirements.lock (gitops-manager) or recording a reviewed exception
+          (security). This issue was opened automatically by
+          .github/workflows/dependency-audit.yml; later failures are added as
+          comments while it stays open. Close it once the audit is green again.
+          EOF
+
+          existing="$(gh issue list --state open --label persona/security --limit 200 \
+            --json number,title --jq ".[] | select(.title == \"${title}\") | .number" | head -n1)"
+
+          if [ -n "$existing" ]; then
+            echo "Commenting on existing issue #${existing}"
+            gh issue comment "$existing" --body-file "$body_file"
+          else
+            echo "Opening a new issue"
+            gh issue create --title "$title" --body-file "$body_file" \
+              --label persona/security --label phase/1-foundation --label type/security
+          fi
+
+  inactivity-warning:
+    # Only the scheduled (and manual) runs: those are the ones GitHub stops.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # GitHub disables scheduled workflows after 60 days without activity.
+      WARN_AFTER_DAYS: "45"
+    steps:
+      - name: Warn before GitHub auto-disables this workflow
+        run: |
+          set -euo pipefail
+          newest=0
+          for branch in main develop; do
+            d="$(gh api "repos/${GH_REPO}/commits/${branch}" --jq '.commit.committer.date' 2>/dev/null || true)"
+            [ -n "$d" ] || continue
+            ts="$(date -u -d "$d" +%s)"
+            echo "Newest commit on ${branch}: ${d}"
+            if [ "$ts" -gt "$newest" ]; then newest="$ts"; fi
+          done
+          if [ "$newest" -eq 0 ]; then
+            echo "::warning::Could not read the newest commit date; skipping inactivity check"
+            exit 0
+          fi
+          age_days=$(( ( $(date -u +%s) - newest ) / 86400 ))
+          echo "Days since newest commit: ${age_days} (warn at ${WARN_AFTER_DAYS})"
+          if [ "$age_days" -lt "$WARN_AFTER_DAYS" ]; then
+            exit 0
+          fi
+
+          title='Dependency Audit will be auto-disabled for repository inactivity'
+          body_file="$(mktemp)"
+          cat > "$body_file" <<EOF
+          <!-- dependency-audit-inactivity -->
+          The newest commit on main/develop is ${age_days} days old. GitHub
+          disables scheduled workflows after 60 days without repository
+          activity, after which the weekly Dependency Audit stops running
+          silently (this happened before, see #232).
+
+          To keep it running, do either of these before day 60:
+          - push any commit to develop or main (for example a routine lock
+            refresh), or
+          - once it has been disabled, re-enable it with
+            gh workflow enable dependency-audit.yml
+            (check with gh workflow list --all).
+
+          Run: ${RUN_URL}
+          EOF
+
+          existing="$(gh issue list --state open --label persona/security --limit 200 \
+            --json number,title --jq ".[] | select(.title == \"${title}\") | .number" | head -n1)"
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body_file"
+          else
+            gh issue create --title "$title" --body-file "$body_file" \
+              --label persona/security --label phase/1-foundation --label type/security
+          fi
