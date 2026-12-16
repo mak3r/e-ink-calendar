@@ -125,7 +125,17 @@ Requirements the deploy path MUST meet:
   schedule, not incidentally. The `Dependency Audit` workflow
   (`.github/workflows/dependency-audit.yml`) runs `pip-audit` weekly and on
   every dependency change, and enforces the hash-lock policy above once
-  `requirements.lock` exists.
+  `requirements.lock` exists. A failing audit on a schedule, manual or push
+  run opens (or comments on) a `persona/security` + `type/security` issue
+  titled "Dependency Audit is failing", so a red weekly run cannot go
+  unnoticed (#232). No `--ignore-vuln` exceptions are allowed without a
+  `type/security` issue recording the review.
+- **Keep the audit schedule alive.** GitHub disables scheduled workflows after
+  60 days without repository activity, and a disabled workflow reports
+  nothing. From day 45 the weekly run opens a warning issue; respond by
+  pushing any commit, or, if it is already disabled, run
+  `gh workflow enable dependency-audit.yml` and check
+  `gh workflow list --all`.
 - Final lock content, `scripts/deploy.sh`, and `requirements-*.txt` are owned by
   `gitops-manager`; `docs/runbook.md` §5 by `qa`. This section states the
   security requirements those must meet.
