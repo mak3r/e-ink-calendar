@@ -99,13 +99,13 @@ AC-11: The service starts unattended after a reboot
 ### Cache behaviour
 
 AC-12: Startup renders from cache without requiring an immediate fetch
-  Given: A valid `data/cache.json` exists at startup
+  Given: A valid cache exists at the configured `cache.path` at startup
   When:  The app starts
   Then:  It renders the default view from the cache first; it does not block startup on a network fetch
   Test:  E2E — start with a prepared cache and network blocked; assert a render is produced
 
 AC-13: A missing or corrupt cache degrades gracefully
-  Given: `data/cache.json` is absent or contains invalid JSON
+  Given: The cache at the configured `cache.path` is absent or contains invalid JSON
   When:  The app starts
   Then:  It starts in an empty-event state (renders an empty calendar) rather than crashing
   Test:  unit (cache.py) — missing file and malformed file both yield empty state; E2E — start with no cache, assert no crash
@@ -115,6 +115,12 @@ AC-14: The cache round-trips events and the fetch timestamp
   When:  The cache is written and re-read
   Then:  The reloaded data equals the original (event fields and timestamp preserved)
   Test:  unit (cache.py)
+
+AC-26: The cache survives a service restart and a release deploy (#238)
+  Given: The Pi runs with `cache.path: "~/.config/eink-calendar/cache.json"` and a populated cache from an earlier fetch
+  When:  `sudo systemctl restart eink-calendar` runs, and separately when `scripts/deploy.sh code` deploys a new release
+  Then:  The first frame after each renders from that cache — events visible, not "No events" — with no network fetch first; `weather_cache.json` beside it is likewise kept
+  Test:  unit (config.py) — a relative `cache.path` is made absolute at load, before anything can `chdir`; manual on Pi — restart, then deploy; after each, confirm events on the panel and `inky panel refreshed` in `journalctl -u eink-calendar` with no fetch logged before it
 
 ### Rendering and palette
 

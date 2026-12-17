@@ -202,6 +202,17 @@ Set at least:
   at the default unless you have a reason not to; if you set an absolute path,
   keep it **outside** `~/.config/eink-calendar/` (so `deploy.sh secrets`'
   `rsync --delete` can't touch it) and add it to the unit's `ReadWritePaths`.
+- `cache.path: "~/.config/eink-calendar/cache.json"` — the example's default;
+  leave it. `~` expands to the service user's home, so on the Pi this is
+  `/home/eink-calendar/.config/eink-calendar/cache.json`, whose directory is already in
+  the unit's `ReadWritePaths`. `weather_cache.json` is written next to it. Being
+  outside the repo checkout and the per-release folders, the cache survives
+  restarts and deploys, so the first frame after either renders from cache
+  (#238). `deploy.sh secrets` never syncs or prunes it (§10). A **relative**
+  value is anchored to `WorkingDirectory=~/app` — the current release's folder,
+  which the next deploy replaces. `cache.path` is a **shared** key: keep the dev
+  Mac's identical. Upgrading an existing device: §10 "Moving `cache.path` on an
+  existing Pi".
 - `refresh.daily_time` and `refresh.timezone` — when the daily auto-refresh runs
 - `accounts[].calendars[].color` — one of the six palette keys
   (`black`, `white`, `red`, `yellow`, `blue`, `green`), never a raw hex value
@@ -392,6 +403,43 @@ config left from an older release keeps working — the app logs a one-line
 warning and archives to the default `data/last_render.png` — but rename the key
 in the Pi's `config.yaml` to silence it, or just delete it if the default path
 is fine.
+
+### Moving `cache.path` on an existing Pi
+
+Configs copied from `config.example.yaml` before #245 have
+`cache.path: "data/cache.json"`. Before v0.11.2 that resolved inside the
+service's private `/tmp` (wiped on every restart, #238); from v0.11.2 it lands
+in `~eink-calendar/app/data/` (emptied by every deploy). Either way the panel
+starts with no events. One-time fix, as a sudo-capable user on the Pi:
+
+```bash
+# 1. back up the Pi config
+sudo -u eink-calendar cp -p ~eink-calendar/.config/eink-calendar/config.yaml{,.bak}
+
+# 2. set  cache.path: "~/.config/eink-calendar/cache.json"
+sudo -u eink-calendar -H nano ~eink-calendar/.config/eink-calendar/config.yaml
+
+# 3. optional: carry the current caches across (owned by the service user, 0600).
+#    Pre-v0.11.2 there is usually nothing to copy; skip any file that is missing.
+for f in cache.json weather_cache.json; do
+  sudo test -f ~eink-calendar/app/data/$f &&
+    sudo install -o eink-calendar -g eink-calendar -m 600 \
+      ~eink-calendar/app/data/$f ~eink-calendar/.config/eink-calendar/$f
+done
+
+# 4. restart and check the first frame
+sudo systemctl restart eink-calendar
+journalctl -u eink-calendar -n 30 --no-pager
+```
+
+The panel should show events and the journal `inky panel refreshed` without
+waiting for a fetch. If step 3 copied nothing, the first frame is empty until
+the next refresh — press button B; every restart or deploy after that renders
+from cache.
+
+Then make the same `cache.path` edit in the dev Mac's
+`~/.config/eink-calendar/config.yaml` (it is a shared key, §6) and confirm with
+`scripts/deploy.sh check-config [user@]<pi-host>`.
 
 ### Previewing the current screen
 
