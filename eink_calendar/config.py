@@ -252,7 +252,19 @@ def _resolve_output_path(section: dict[str, Any]) -> Path:
             "default 'data/last_render.png' instead."
         )
 
-    candidate = Path(str(raw) if raw else "data/last_render.png").expanduser()
+    return _anchor_path(str(raw) if raw else "data/last_render.png")
+
+
+def _anchor_path(raw: str) -> Path:
+    """Expand ``~`` and anchor a relative path to the working directory *now*.
+
+    Every config path must be absolute by the time ``load_config`` returns:
+    lgpio ``chdir``s the process to ``LG_WD`` (``/tmp`` under the systemd
+    unit's ``PrivateTmp``) when the buttons start, so a path left relative
+    would silently resolve somewhere else — and, for the cache, be wiped on
+    every service stop (issue #238).
+    """
+    candidate = Path(raw).expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
     # normpath (not resolve): collapse '..' without dereferencing the ~/app
@@ -343,8 +355,8 @@ def _build_accounts(accounts_raw: Any) -> list[AccountConfig]:
         accounts.append(
             AccountConfig(
                 name=str(name),
-                credentials_file=Path(str(credentials_file)).expanduser(),
-                token_file=Path(str(token_file)).expanduser(),
+                credentials_file=_anchor_path(str(credentials_file)),
+                token_file=_anchor_path(str(token_file)),
                 calendars=calendars,
             )
         )
@@ -380,7 +392,8 @@ def _build_calendars(calendars_raw: Any, account_index: int) -> list[CalendarSpe
 
 def _build_cache(section: dict[str, Any]) -> CacheConfig:
     path = _require(section, "path", "cache")
-    return CacheConfig(path=Path(str(path)).expanduser())
+    # Anchored like display.output_path (see _anchor_path) — issue #238.
+    return CacheConfig(path=_anchor_path(str(path)))
 
 
 def _build_weather(section_raw: Any) -> WeatherConfig | None:
