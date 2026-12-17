@@ -42,4 +42,7 @@ accounts:                  # SHARED — keep identical
   # a second `accounts` entry is how a future second Google account gets added — no code change needed
 
 cache:
-  path: "data/cache.json"  # SHARED — keep identical
+  # Outside the repo checkout and the Pi's per-release folders, so the cache
+  # survives restarts and deploys and personal event data never lands in a
+  # checkout. weather_cache.json is written next to it.
+  path: "~/.config/eink-calendar/cache.json"  # SHARED — keep identical
