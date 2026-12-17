@@ -206,7 +206,8 @@ accounts:                       # non-empty list; a single account is a 1-elemen
       # add a 2nd `accounts:` entry to add a 2nd Google account - no code change
 
 cache:
-  path: "data/cache.json"
+  path: "~/.config/eink-calendar/cache.json"  # survives restarts + deploys;
+                                              # weather_cache.json sits next to it
 
 weather:                        # OPTIONAL - omit entirely for no widget column
   location: {lat: 40.7128, lon: -74.0060}   # household's fixed location
@@ -241,7 +242,18 @@ weather:                        # OPTIONAL - omit entirely for no widget column
   failed/first-run weather fetch). When present, `weather.location.lat` must
   be a number between -90 and 90 and `weather.location.lon` a number between
   -180 and 180, both required.
-- All file paths are `.expanduser()`-ed at load.
+- All file paths are `.expanduser()`-ed at load, and **relative paths are made
+  absolute against the working directory at load** (`cache.path`,
+  `display.output_path`, `accounts[].credentials_file`,
+  `accounts[].token_file`). This must happen before anything else runs:
+  lgpio `chdir`s the process to `LG_WD` (`/tmp`, the unit's `PrivateTmp`)
+  when the buttons start, so a path left relative would resolve there and,
+  for the cache, be wiped on every service restart (#238). Even anchored, a
+  relative `cache.path` lands in the Pi's per-release folder (emptied by each
+  deploy) or the dev Mac's repo checkout, hence the
+  `~/.config/eink-calendar/cache.json` default.
+- The weather cache has no key of its own: it is `weather_cache.json` in the
+  same directory as `cache.path`.
 
 ### Per-environment config (dev Mac vs Pi)
 
@@ -493,7 +505,9 @@ never `main` HEAD.
    operator's own SSH; the device runs no listener.
 5. **`cache.json` and `last_render.png` are personal data** (event
    titles/times/locations; a picture of the family's week). Both are kept
-   non-world-readable by the mechanisms in (2).
+   non-world-readable by the mechanisms in (2). The default `cache.path`
+   (`~/.config/eink-calendar/cache.json`, with `weather_cache.json` beside it)
+   keeps event data out of the repo checkout and release folders.
 6. **Fail-safe rendering.** A corrupt/missing cache returns empty contents rather
    than crashing; a failed fetch keeps the last good screen.
 7. **Revoke/rotate procedure** lives in `docs/runbook.md` (joint security + qa
