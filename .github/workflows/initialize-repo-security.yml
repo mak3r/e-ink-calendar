@@ -23,8 +23,37 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
 
+      - name: Allow pull_request_target for External PR Guard only
+        # Since 2026-12-02 GitHub blocks pull_request_target in public repos
+        # unless an Actions event policy allows it (#242). Scope: this one
+        # workflow file and this one event. Never broaden it; see SECURITY.md
+        # "External PR Guard". Idempotent: creates the policy only if missing.
+        run: |
+          name="Allow pull_request_target for External PR Guard only"
+          existing=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/${{ github.repository }}/actions/policies" \
+            --jq "[.policies[] | select(.name == \"$name\")] | length")
+          if [ "$existing" = "0" ]; then
+            gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/${{ github.repository }}/actions/policies" \
+              --input - <<EOF
+          {
+            "name": "$name",
+            "enforcement": "active",
+            "conditions": {"workflow_path": {"include": [".github/workflows/external-pr-guard.yml"], "exclude": []}},
+            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": ["pull_request_target"]}}]
+          }
+          EOF
+          else
+            echo "Policy already present: $name"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+
       - name: Confirm
         run: |
           gh api repos/${{ github.repository }}/interaction-limits
+          gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
+            repos/${{ github.repository }}/actions/policies
         env:
           GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
