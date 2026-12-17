@@ -142,6 +142,52 @@ Requirements the deploy path MUST meet:
 
 ---
 
+## 7. External PR Guard (`pull_request_target`)
+
+`.github/workflows/external-pr-guard.yml` runs on every PR
+(`opened`/`reopened`/`synchronize`). It calls `repos.checkCollaborator` for the
+PR author: collaborators are left alone; anyone else gets a comment, and the PR
+is closed and its conversation locked. This repository accepts contributions
+from the maintainer only.
+
+**Dependency on a repo Actions policy.** The guard uses the
+`pull_request_target` trigger, which runs with a write-scoped `GITHUB_TOKEN`
+even for PRs from untrusted forks. Since **2026-12-02** GitHub blocks
+`pull_request_target` in public repositories by default. This repo has an
+Actions event policy that allows `pull_request_target` for
+**`.github/workflows/external-pr-guard.yml` only**. No other workflow may use
+the trigger. Without that policy every run ends in `startup_failure` and the
+guard protects nothing (this happened 2026-12-13 to 2026-12-16; see #241/#242).
+References: [changelog](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/),
+[policy how-to](https://docs.github.com/actions/how-tos/administer/control-workflow-execution),
+[secure use](https://gh.io/securely-using-pull_request_target).
+
+**How to check it is still allowed:**
+
+- `gh run list --workflow external-pr-guard.yml --limit 10` shows `success`
+  for recent PRs. Any `startup_failure` means the policy is missing or was
+  narrowed.
+- Repo **Settings → Actions → Policy insights** shows no blocked
+  `pull_request_target` runs for this workflow.
+
+**Rules for this workflow (do not relax without a `type/security` review):**
+
+- It MUST NEVER check out, build, install, or run PR code: no
+  `actions/checkout` of the PR head and no artifacts from the PR.
+- It MUST NEVER interpolate `${{ github.event.* }}` or other PR-controlled text
+  (titles, bodies, branch names, logins) into `script:` or `run:`. Read PR data
+  from `context.payload` inside the script only.
+- `permissions:` stays least-privilege: `pull-requests: write` only. That
+  covers comment, close, and lock on a PR. `checkCollaborator` needs only the
+  Metadata read access that `GITHUB_TOKEN` always has.
+- Third-party actions are pinned to a full commit SHA with a version comment
+  (currently `actions/github-script@ed59741… # v8.0.0`).
+- The collaborator check fails closed: only a `404` marks the author as
+  external. Any other error fails the job without closing the PR, so a token
+  or API problem can never close a maintainer's PR.
+
+---
+
 ## Revoke / rotate (summary — full procedure lives in `docs/runbook.md`)
 
 - **Revoke:** remove the app's access at

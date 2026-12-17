@@ -1,29 +1,47 @@
 name: External PR Guard
 
+# SECURITY: this workflow runs on pull_request_target, i.e. with a write-scoped
+# GITHUB_TOKEN on events from untrusted forks. It MUST NEVER check out or run
+# PR code, and MUST NEVER interpolate ${{ github.event.* }} / PR-controlled text
+# into `script:` or a shell. Read PR data only from `context.payload` inside the
+# script. Since 2026-12-02 GitHub blocks pull_request_target in public repos
+# unless an Actions event policy allows it; this repo's policy allows it for this
+# file only. See SECURITY.md "External PR Guard" before changing anything here.
+
 on:
   pull_request_target:
     types: [opened, reopened, synchronize]
 
+# Least privilege (GitHub "Permissions required for GitHub Apps"):
+#   repos.checkCollaborator  -> Metadata: read (always granted to GITHUB_TOKEN)
+#   issues.createComment     -> Issues: write OR Pull requests: write
+#   pulls.update (close)     -> Pull requests: write
+#   issues.lock              -> Issues: write OR Pull requests: write
 permissions:
   pull-requests: write
-  contents: read
 
 jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
       - name: Reject external contributors
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const { owner, repo } = context.repo;
             const login = context.payload.pull_request.user.login;
 
-            let isCollaborator = false;
+            // 204 => collaborator, 404 => not a collaborator. Any other error
+            // (permissions, rate limit, outage) fails the job instead of closing
+            // the PR, so a token problem can never close a maintainer's PR.
+            let isCollaborator;
             try {
               await github.rest.repos.checkCollaborator({ owner, repo, username: login });
               isCollaborator = true;
-            } catch (_) {}
+            } catch (err) {
+              if (err.status !== 404) throw err;
+              isCollaborator = false;
+            }
 
             if (isCollaborator) return;
 
